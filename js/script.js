@@ -1092,7 +1092,7 @@ function renderRegistrosPendientes() {
     tr.innerHTML = `
       <td>${formatDateTime(encargo.created_at)}</td>
       <td>${encargo.client_name || ""}</td>
-      <td>${encargo.client_phone || ""}</td>
+      <td>${encargo.delivered_at ? formatDateTime(encargo.delivered_at) : "—"}</td>
       <td>${money(total)}</td>
       <td>${money(pagado)}</td>
       <td>${money(porCobrar)}</td>
@@ -1166,7 +1166,7 @@ function renderRegistrosEntregados() {
     tr.innerHTML = `
       <td>${formatDateTime(encargo.created_at)}</td>
       <td>${encargo.client_name || ""}</td>
-      <td>${encargo.client_phone || ""}</td>
+      <td>${encargo.delivered_at ? formatDateTime(encargo.delivered_at) : "—"}</td>
       <td>${money(total)}</td>
       <td>${money(pagado)}</td>
       <td>${money(porCobrar)}</td>
@@ -3971,6 +3971,66 @@ const buscadorEncargosPago = $("#buscadorEncargosPago");
 const buscarEncargoPago = $("#buscarEncargoPago");
 const encargosPagoBody = $("#encargosPagoBody");
 
+const encargosPagoPaginacion = $("#encargosPagoPaginacion");
+const encargosPagoAnteriorBtn = $("#encargosPagoAnteriorBtn");
+const encargosPagoSiguienteBtn = $("#encargosPagoSiguienteBtn");
+const encargosPagoPaginaInfo = $("#encargosPagoPaginaInfo");
+
+let encargosPagoPaginaActual = 0;
+const encargosPagoTamanoPagina = 5;
+
+function actualizarPaginacionEncargosPago() {
+  const filas = Array.from(
+    encargosPagoBody.querySelectorAll("tr")
+  ).filter(fila => fila.querySelector(".abrir-encargo-pago"));
+
+  const totalPaginas = Math.max(
+    1,
+    Math.ceil(filas.length / encargosPagoTamanoPagina)
+  );
+
+  encargosPagoPaginaActual = Math.min(
+    encargosPagoPaginaActual,
+    totalPaginas - 1
+  );
+
+  const inicio =
+    encargosPagoPaginaActual * encargosPagoTamanoPagina;
+
+  const fin = inicio + encargosPagoTamanoPagina;
+
+  filas.forEach((fila, indice) => {
+    fila.style.display =
+      indice >= inicio && indice < fin ? "" : "none";
+  });
+
+  encargosPagoPaginacion.style.display =
+    filas.length > 0 ? "flex" : "none";
+
+  encargosPagoPaginaInfo.textContent =
+    `Página ${encargosPagoPaginaActual + 1} de ${totalPaginas}`;
+
+  encargosPagoAnteriorBtn.disabled =
+    encargosPagoPaginaActual === 0;
+
+  encargosPagoSiguienteBtn.disabled =
+    encargosPagoPaginaActual >= totalPaginas - 1;
+}
+
+encargosPagoAnteriorBtn.addEventListener("click", () => {
+  if (encargosPagoPaginaActual > 0) {
+    encargosPagoPaginaActual--;
+    actualizarPaginacionEncargosPago();
+  }
+});
+
+encargosPagoSiguienteBtn.addEventListener("click", () => {
+  if (!encargosPagoSiguienteBtn.disabled) {
+    encargosPagoPaginaActual++;
+    actualizarPaginacionEncargosPago();
+  }
+});
+
 const encargoVistaRegistro = $("#encargoVistaRegistro");
 const encargoVistaGestion = $("#encargoVistaGestion");
 
@@ -4329,6 +4389,35 @@ if (detailDelivered) {
   detailDelivered.addEventListener("change", syncSaveEncargoButtonLabel);
 }
 
+async function regresarBuscadorEncargos() {
+  encargoDetailPanel.open = false;
+  encargoDetailPanel.style.display = "none";
+
+  currentEncargoId = null;
+  currentEncargoTotal = 0;
+  currentEncargoPaid = 0;
+
+  resetEncargoDetailFields();
+
+  detailUsoEmployee.value = "";
+  buscarEncargoPago.value = "";
+
+  encargosPagoPaginaActual = 0;
+
+  if (buscadorEncargosPago) {
+    buscadorEncargosPago.open = true;
+  }
+
+  await loadEncargosPago();
+
+  buscarEncargoPago.focus();
+
+  buscadorEncargosPago.scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+}
+
 async function guardarFichasEncargo() {
   ensureSupabase();
 
@@ -4524,11 +4613,8 @@ async function guardarFichasEncargo() {
 
   guardarFichasEncargoBtn.disabled = false;
 
-  await openEncargoDetail(currentEncargoId);
+  await regresarBuscadorEncargos();
 
-  if (buscarEncargoPago?.value?.trim()) {
-  await loadEncargosPago();
-  }
   }
 
 async function guardarPagoEntregaEncargo() {
@@ -4749,13 +4835,9 @@ if (encargoAntesError) {
       ? "✅ Pago guardado y encargo marcado como entregado."
       : "✅ Pago guardado correctamente.";
 
-  guardarPagoEntregaBtn.disabled = false;
+      guardarPagoEntregaBtn.disabled = false;
 
-  await openEncargoDetail(currentEncargoId);
-
-  if (encargoDetailPanel.style.display !== "none") {
-    await loadEncargosList();
-  }
+      await regresarBuscadorEncargos();
 }
 
 async function saveEncargoUsageAndDelivery() {
@@ -5104,14 +5186,16 @@ if (btnEncargoRegistro) {
 }
 
 if (btnEncargoPagoEntrega) {
-  btnEncargoPagoEntrega.addEventListener("click", () => {
+  btnEncargoPagoEntrega.addEventListener("click", async () => {
     mostrarVistaEncargos("pago");
+    await loadEncargosPago();
   });
 }
 
 if (btnEncargoFichas) {
-  btnEncargoFichas.addEventListener("click", () => {
+  btnEncargoFichas.addEventListener("click", async () => {
     mostrarVistaEncargos("fichas");
+    await loadEncargosPago();
   });
 }
 
@@ -5155,7 +5239,7 @@ if (encargosBody) {
 }
 
 if (closeEncargoDetailBtn) {
-  closeEncargoDetailBtn.addEventListener("click", () => {
+  closeEncargoDetailBtn.addEventListener("click", async () => {
     encargoDetailPanel.open = false;
     encargoDetailPanel.style.display = "none";
 
@@ -5166,6 +5250,12 @@ if (closeEncargoDetailBtn) {
     if (encargosListBlock) {
       encargosListBlock.open = true;
     }
+
+    if (buscadorEncargosPago) {
+      buscadorEncargosPago.open = true;
+    }
+
+    await loadEncargosPago();
   });
 }
 
@@ -5509,7 +5599,9 @@ async function loadEncargosPago() {
   const busqueda =
     buscarEncargoPago?.value?.trim().toLowerCase() || "";
 
-  encargosPagoBody.innerHTML = "";
+    encargosPagoBody.innerHTML = "";
+    encargosPagoPaginaActual = 0;
+    actualizarPaginacionEncargosPago();
 
   if (busqueda === "") {
     return;
@@ -5623,11 +5715,21 @@ async function loadEncargosPago() {
 
     const tieneFichas = fichasDelEncargo.length > 0;
 
-    // Solo ocultar cuando ya está completamente terminado:
-    // pagado + fichas registradas + entregado
-    if (estaPagado && tieneFichas && estaEntregado) {
+    const esVistaPago =
+    btnEncargoPagoEntrega?.classList.contains("active");
+  
+    const esVistaFichas =
+    btnEncargoFichas?.classList.contains("active");
+  
+    // Pago y entrega
+    if (esVistaPago && estaPagado && estaEntregado) {
+       return;
+    }
+  
+    // Registro de fichas
+    if (esVistaFichas && tieneFichas) {
       return;
-     }
+    }
     
     const pagosDelEncargo = (fechasPagos || []).filter(
       (movimiento) =>
@@ -5688,23 +5790,34 @@ async function loadEncargosPago() {
   </td>
 `;
 
-    encargosPagoBody.appendChild(tr);
-  });
+encargosPagoBody.appendChild(tr);
+});
+
+actualizarPaginacionEncargosPago();
 
   encargosPagoBody
-    .querySelectorAll(".abrir-encargo-pago")
-    .forEach((boton) => {
-      boton.addEventListener("click", async () => {
-        await openEncargoDetail(boton.dataset.id);
+  .querySelectorAll(".abrir-encargo-pago")
+  .forEach((boton) => {
+    boton.addEventListener("click", async () => {
+      await openEncargoDetail(boton.dataset.id);
 
-        encargoDetailPanel.style.display = "block";
-        encargoDetailPanel.open = true;
+      encargoDetailPanel.style.display = "block";
+      encargoDetailPanel.open = true;
 
-        if (encargosListBlock) {
-          encargosListBlock.open = false;
-        }
+      if (encargosListBlock) {
+        encargosListBlock.open = false;
+      }
+
+      if (buscadorEncargosPago) {
+        buscadorEncargosPago.open = false;
+      }
+
+      encargoDetailPanel.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
       });
     });
+  });
 
     encargosPagoBody
   .querySelectorAll(".imprimir-encargo-pago")
@@ -7356,6 +7469,9 @@ if (articulosError) {
 
   win.document.close();
 }
+
+
+
 
 
 
