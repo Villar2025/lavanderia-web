@@ -327,9 +327,9 @@
                   <table class="table tablaRegistros" aria-label="Registros pendientes">
                     <thead>
                       <tr>
-                        <th>Fecha</th>
+                        <th>Fecha de recepción</th>
                         <th>Cliente</th>
-                        <th>Teléfono</th>
+                        <th>Fecha de entrega</th>
                         <th>Total</th>
                         <th>Pagado</th>
                         <th>Por cobrar</th>
@@ -382,9 +382,9 @@
                   <table class="table tablaRegistros" aria-label="Registros entregados">
                     <thead>
                       <tr>
-                        <th>Fecha</th>
+                        <th>Fecha de recepción</th>
                         <th>Cliente</th>
-                        <th>Teléfono</th>
+                        <th>Fecha de entrega</th>
                         <th>Total</th>
                         <th>Pagado</th>
                         <th>Por cobrar</th>
@@ -1964,7 +1964,36 @@
           
                   <tbody id="encargosPagoBody"></tbody>
                 </table>
-              </div>
+                </div>
+                
+                <div
+                  id="encargosPagoPaginacion"
+                  style="display:none; justify-content:center; align-items:center; gap:10px; margin-top:12px;"
+                >
+                  <button
+                    type="button"
+                    id="encargosPagoAnteriorBtn"
+                    class="ghost"
+                    style="width:auto;"
+                    disabled
+                  >
+                    ← Anterior
+                  </button>
+                
+                  <span id="encargosPagoPaginaInfo" class="muted">
+                    Página 1
+                  </span>
+                
+                  <button
+                    type="button"
+                    id="encargosPagoSiguienteBtn"
+                    class="ghost"
+                    style="width:auto;"
+                    disabled
+                  >
+                    Siguiente →
+                  </button>
+                </div>
             </div>
           </details>
 
@@ -2207,6 +2236,7 @@
     <script src="js/script.js"></script>
   </body>
 </html>
+
 
 
 
