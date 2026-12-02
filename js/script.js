@@ -1221,11 +1221,35 @@ async function cargarRegistrosEncargos() {
     return;
   }
 
-  const { data: fichas, error: fichasError } =
-    await supabaseClient
+  const fichas = [];
+  let fichasError = null;
+  let desdeFichas = 0;
+  const limiteFichas = 500;
+  
+  while (true) {
+    const { data, error } = await supabaseClient
       .from("movimientos_fichas")
       .select("referencia_id")
-      .eq("origen", "encargo");
+      .eq("origen", "encargo")
+      .order("referencia_id", { ascending: true })
+      .range(
+        desdeFichas,
+        desdeFichas + limiteFichas - 1
+      );
+  
+    if (error) {
+      fichasError = error;
+      break;
+    }
+  
+    if (!data || data.length === 0) {
+      break;
+    }
+  
+    fichas.push(...data);
+  
+    desdeFichas += data.length;
+  }
 
   if (fichasError) {
     console.error("Error cargando fichas:", fichasError);
@@ -7469,7 +7493,6 @@ if (articulosError) {
 
   win.document.close();
 }
-
 
 
 
