@@ -1849,22 +1849,26 @@ btnRegistros.addEventListener("click", async () => {
   await cargarRegistrosEncargos();
 });
 
-btnRegistrosPendientes.addEventListener("click", () => {
+btnRegistrosPendientes.addEventListener("click", async () => {
   registrosPendientes.style.display = "";
   registrosEntregados.style.display = "none";
   registroDetallePanel.style.display = "none";
 
   btnRegistrosPendientes.classList.add("active");
   btnRegistrosEntregados.classList.remove("active");
+
+  await cargarRegistrosEncargos();
 });
 
-btnRegistrosEntregados.addEventListener("click", () => {
+btnRegistrosEntregados.addEventListener("click", async () => {
   registrosPendientes.style.display = "none";
   registroDetallePanel.style.display = "none";
   registrosEntregados.style.display = "";
 
   btnRegistrosPendientes.classList.remove("active");
   btnRegistrosEntregados.classList.add("active");
+
+  await cargarRegistrosEncargos();
 });
 
 registrosPendientesAnteriorBtn.addEventListener("click", () => {
@@ -3860,67 +3864,33 @@ encargoForm.addEventListener("submit", async (e) => {
   saveEncargoBtn.disabled = true;
 
   try {
-    const res = await saveEncargoToSupabase(payload);
-  
-    if (!res.ok) {
-      throw new Error(res.error || "No se pudo guardar el encargo.");
-    }
-  
-    const articulosRes = await saveEncargoArticulosToSupabase(
-      res.id,
-      encargoArticulos
-    );
-  
-    if (!articulosRes.ok) {
-      await rollbackNuevoEncargo(res.id);
-    
-      throw new Error(
-        articulosRes.error ||
-        "No se pudieron guardar los artículos del encargo."
-      );
+    ensureSupabase();
+
+    const { data: encargoId, error } = await supabaseClient
+      .rpc("registrar_encargo_seguro", {
+        p_encargo: payload,
+        p_articulos: encargoArticulos
+      });
+
+    if (error) {
+      throw new Error(error.message);
     }
 
-    if (amountPaid > 0) {
-      const metodoPagoEncargo =
-        paymentStatus === "transferencia"
-          ? "transferencia"
-          : "efectivo";
-    
-          const montoRealCobrado = amountPaidReal;
-    
-      const { error: movimientoEncargoError } = await supabaseClient
-        .from("movimientos_caja")
-        .insert({
-          employee,
-          origen: "encargo",
-          metodo_pago: metodoPagoEncargo,
-          monto: montoRealCobrado,
-          referencia_id: String(res.id),
-        });
-    
-        if (movimientoEncargoError) {
-          console.error(
-            "Error al registrar movimiento de caja del encargo:",
-            movimientoEncargoError
-          );
-        
-          await rollbackNuevoEncargo(res.id);
-        
-          throw new Error(
-            "No se pudo registrar el movimiento de caja del encargo: " +
-            movimientoEncargoError.message
-          );
-        }
+    if (!encargoId) {
+      throw new Error("No se recibió el ID del encargo.");
     }
-  
+
     encargoStatus.textContent =
-      `✅ Encargo registrado (ID: ${res.id}).`;
-  
+      `✅ Encargo registrado (ID: ${encargoId}).`;
+
     newEncargoBtn.disabled = false;
     printEncargoBtn.disabled = false;
-    lastEncargoId = res.id;
+    lastEncargoId = encargoId;
+
   } catch (err) {
-    encargoStatus.textContent = `❌ Error: ${err.message || "No se pudo registrar el encargo."}`;
+    encargoStatus.textContent =
+      `❌ Error: ${err.message || "No se pudo registrar el encargo."}`;
+
   } finally {
     saveEncargoBtn.disabled = false;
   }
@@ -4641,228 +4611,94 @@ async function guardarFichasEncargo() {
 
   }
 
-async function guardarPagoEntregaEncargo() {
-  ensureSupabase();
-
-  if (!currentEncargoId) {
-    encargoDetailStatus.textContent = "No hay encargo seleccionado.";
-    return;
-  }
-
-  if (!detailUsoEmployee.value) {
+  async function guardarPagoEntregaEncargo() {
+    if (guardarPagoEntregaBtn.disabled) return;
+  
+    if (!currentEncargoId) {
+      encargoDetailStatus.textContent =
+        "No hay encargo seleccionado.";
+      return;
+    }
+  
+    if (!detailUsoEmployee.value) {
+      encargoDetailStatus.textContent =
+        "Selecciona el empleado responsable.";
+      return;
+    }
+  
+    const paymentStatus = detailPaymentStatus.value;
+    const abonoHoy = Number(detailAbonoHoy?.value || 0);
+    const abonoMetodo =
+      detailAbonoMetodo?.value || "efectivo";
+  
+    const pagadoAnterior = Number(currentEncargoPaid || 0);
+  
+    const deliveredStatus =
+      detailDelivered.value === "entregado"
+        ? "entregado"
+        : "pendiente";
+  
+    if (!Number.isFinite(abonoHoy) || abonoHoy < 0) {
+      encargoDetailStatus.textContent =
+        "El abono no es válido.";
+      return;
+    }
+  
     encargoDetailStatus.textContent =
-      "Selecciona el empleado responsable.";
-    return;
-  }
-
-  const paymentStatus = detailPaymentStatus.value;
-  const abonoHoy = Number(detailAbonoHoy?.value || 0);
-  const abonoMetodo = detailAbonoMetodo?.value || "efectivo";
-
-  const pagadoAnterior = Number(currentEncargoPaid || 0);
-  const total = Number(currentEncargoTotal || 0);
-
-  const { data: encargoAntes, error: encargoAntesError } =
-  await supabaseClient
-    .from("encargos")
-    .select(`
-      payment_status,
-      amount_paid,
-      change,
-      amount_due,
-      delivered_status,
-      delivered_at
-    `)
-    .eq("id", currentEncargoId)
-    .single();
-
-if (encargoAntesError) {
-  console.error(
-    "Error al leer el estado anterior del encargo:",
-    encargoAntesError
-  );
-
-  encargoDetailStatus.textContent =
-    "❌ No se pudo verificar el encargo antes de guardar.";
-
-  return;
-}
-
-  const amountPaid = wholeMoney(
-    pagadoAnterior + abonoHoy
-  );
-
-  const amountPaidReal = wholeMoney(
-    Math.min(Math.max(amountPaid, 0), total)
-  );
-
-  const deliveredStatus =
-    detailDelivered.value === "entregado"
-      ? "entregado"
-      : "pendiente";
-
-  const fechaMovimiento = new Date().toISOString();
-
-  if (abonoHoy < 0) {
+      "Guardando pago y entrega...";
+  
+    guardarPagoEntregaBtn.disabled = true;
+  
+    try {
+      ensureSupabase();
+  
+      const { data, error } = await supabaseClient
+        .rpc("guardar_pago_entrega_seguro", {
+          p_encargo_id: currentEncargoId,
+          p_pagado_anterior: pagadoAnterior,
+          p_abono: abonoHoy,
+          p_metodo: abonoMetodo,
+          p_employee: detailUsoEmployee.value,
+          p_payment_status: paymentStatus,
+          p_delivered_status: deliveredStatus
+        });
+  
+      if (error) {
+        throw new Error(error.message);
+      }
+  
+      if (!data) {
+        throw new Error(
+          "No se recibió la confirmación del encargo."
+        );
+      }
+  
+    } catch (err) {
+      console.error(err);
+  
+      encargoDetailStatus.textContent =
+        `❌ Error al guardar: ${err.message}`;
+  
+      guardarPagoEntregaBtn.disabled = false;
+      return;
+    }
+  
     encargoDetailStatus.textContent =
-      "El abono no puede ser negativo.";
-    return;
-  }
-
-  if (
-    pagadoAnterior >= total &&
-    abonoHoy > 0
-  ) {
-    encargoDetailStatus.textContent =
-      "Este encargo ya está totalmente pagado. No se puede registrar otro abono.";
-    return;
-  }
-
-  if (
-    (paymentStatus === "pagado" ||
-      paymentStatus === "transferencia") &&
-    amountPaid < total
-  ) {
-    encargoDetailStatus.textContent =
-      "Si marcas como pagado, el monto debe cubrir el total.";
-    return;
-  }
-
-  if (
-    paymentStatus === "pendiente" &&
-    amountPaidReal >= total
-  ) {
-    encargoDetailStatus.textContent =
-      "El pago ya cubre el total. Selecciona Pagado o Pagado por transferencia.";
-    return;
-  }
-
-  const updatePayload = {
-    payment_status: paymentStatus,
-    amount_paid: amountPaidReal,
-
-    change:
-  abonoHoy > 0
-    ? (
-        paymentStatus === "pagado" &&
-        abonoMetodo === "efectivo"
-          ? wholeMoney(Math.max(amountPaid - total, 0))
-          : 0
-      )
-    : Number(encargoAntes.change || 0),
-
-        amount_due:
-        paymentStatus === "pendiente"
-          ? wholeMoney(Math.max(total - amountPaidReal, 0))
-          : 0,
-
-    delivered_status: deliveredStatus,
-
-    delivered_at:
-  deliveredStatus === "entregado"
-    ? (encargoAntes.delivered_at || fechaMovimiento)
-    : null,
-  };
-
-  encargoDetailStatus.textContent =
-    "Guardando pago y entrega...";
-
-  guardarPagoEntregaBtn.disabled = true;
-
-  const { error } = await supabaseClient
-    .from("encargos")
-    .update(updatePayload)
-    .eq("id", currentEncargoId);
-
-  if (error) {
-    console.error(error);
-
-    encargoDetailStatus.textContent =
-      `❌ Error al guardar: ${error.message}`;
-
-    guardarPagoEntregaBtn.disabled = false;
-    return;
-  }
-
-  // Registrar solamente el dinero realmente pendiente
-  if (abonoHoy > 0) {
-    const pendienteAntes = Math.max(
-      total - pagadoAnterior,
-      0
-    );
-
-    const montoAbonoReal = Math.min(
-      abonoHoy,
-      pendienteAntes
-    );
-
-    if (montoAbonoReal > 0) {
-      const employeeAbono = detailUsoEmployee.value;
-
-      const { error: movimientoAbonoError } =
-        await supabaseClient
-          .from("movimientos_caja")
-          .insert({
-            employee: employeeAbono,
-            origen: "abono_encargo",
-            metodo_pago: abonoMetodo,
-            monto: montoAbonoReal,
-            referencia_id: String(currentEncargoId),
-            created_at: fechaMovimiento,
-          });
-
-          if (movimientoAbonoError) {
-            console.error(
-              "Error al registrar abono en caja:",
-              movimientoAbonoError
-            );
-          
-            const { error: restaurarError } =
-              await supabaseClient
-                .from("encargos")
-                .update({
-                  payment_status: encargoAntes.payment_status,
-                  amount_paid: encargoAntes.amount_paid,
-                  change: encargoAntes.change,
-                  amount_due: encargoAntes.amount_due,
-                  delivered_status: encargoAntes.delivered_status,
-                  delivered_at: encargoAntes.delivered_at,
-                })
-                .eq("id", currentEncargoId);
-          
-            guardarPagoEntregaBtn.disabled = false;
-          
-            if (restaurarError) {
-              console.error(
-                "Error al restaurar el encargo:",
-                restaurarError
-              );
-          
-              encargoDetailStatus.textContent =
-                "❌ Error grave: no se pudo registrar el abono ni restaurar el encargo.";
-          
-              return;
-            }
-          
-            encargoDetailStatus.textContent =
-              "❌ No se pudo registrar el abono. El encargo fue restaurado y no se guardó el pago.";
-          
-            await openEncargoDetail(currentEncargoId);
-          
-            return;
-          }
+      deliveredStatus === "entregado"
+        ? "✅ Pago guardado y encargo marcado como entregado."
+        : "✅ Pago guardado correctamente.";
+  
+    try {
+      await regresarBuscadorEncargos();
+    } catch (err) {
+      console.error(err);
+      alert(
+        "El pago se guardó correctamente, pero no se pudo actualizar el listado. Recarga la página."
+      );
+    } finally {
+      guardarPagoEntregaBtn.disabled = false;
     }
   }
-
-  encargoDetailStatus.textContent =
-    deliveredStatus === "entregado"
-      ? "✅ Pago guardado y encargo marcado como entregado."
-      : "✅ Pago guardado correctamente.";
-
-      guardarPagoEntregaBtn.disabled = false;
-
-      await regresarBuscadorEncargos();
-}
 
 async function saveEncargoUsageAndDelivery() {
   ensureSupabase();
@@ -5304,7 +5140,7 @@ const tabBtns = document.querySelectorAll(".tabBtn[data-tab]");
 const tabContents = document.querySelectorAll(".tabContent");
 
 tabBtns.forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", async () => {
     const target = btn.dataset.tab;
 
     tabBtns.forEach((b) => b.classList.remove("active"));
@@ -5312,6 +5148,14 @@ tabBtns.forEach((btn) => {
 
     btn.classList.add("active");
     document.getElementById(target).classList.add("active");
+
+    if (
+      target === "verVentasTab" &&
+      btnRegistros.classList.contains("active") &&
+      viewSalesSection.style.display !== "none"
+    ) {
+      await cargarRegistrosEncargos();
+    }
   });
 });
 
@@ -7493,7 +7337,6 @@ if (articulosError) {
 
   win.document.close();
 }
-
 
 
 
